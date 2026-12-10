@@ -294,7 +294,7 @@ overrides:
 
 ### Exchange rates fetch fails
 
-**Solution**: The script uses fallback rates from `src/data/exchange-rates.json`. If Frankfurter API is down, the bundled rates are used.
+**Solution**: The script tries Frankfurter first, then the second URL in `RATE_URLS` (`scripts/lib/currency.ts`). If neither answers, it writes the hardcoded rates from `getFallbackRates()` to `src/data/exchange-rates.json`; re-run it once a source is back.
 
 ---
 
