@@ -1,6 +1,6 @@
 /**
  * Task 6: Currency conversion utility for scripts.
- * Fetches exchange rates from Frankfurter API and caches to src/data/exchange-rates.json.
+ * Fetches exchange rates (Frankfurter, then a second host) and caches to src/data/exchange-rates.json.
  */
 
 import * as fs from "node:fs";
@@ -19,27 +19,49 @@ export interface ExchangeRates {
   rates: Record<string, number>;
 }
 
-const FRANKFURTER_URL = "https://api.frankfurter.app/latest?from=USD";
+/** Tried in order. Each returns `{ rates: { EUR: 0.92, ... } }` for a USD base. */
+const RATE_URLS = [
+  "https://api.frankfurter.app/latest?from=USD",
+  "https://allratestoday.com/api/compat/frankfurter/latest?from=USD",
+];
+const FETCH_TIMEOUT_MS = 15_000;
 const CACHE_PATH = path.resolve(process.cwd(), "src/data/exchange-rates.json");
 
+/** Fetches one rate table, rejecting it if any supported currency is missing. */
+async function fetchRatesFrom(url: string): Promise<Record<string, number>> {
+  const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  const data = (await res.json()) as { rates?: Record<string, number> };
+  const rates: Record<string, number> = { USD: 1, ...data.rates };
+  const missing = SUPPORTED_CURRENCIES.filter((c) => !(rates[c] > 0));
+  if (missing.length > 0) {
+    throw new Error(`missing ${missing.join(", ")}`);
+  }
+  return rates;
+}
+
 /**
- * Fetches current exchange rates from Frankfurter API (USD base).
+ * Fetches current exchange rates (USD base) from the first source that answers.
  * Caches result to src/data/exchange-rates.json with fetchedAt timestamp.
  *
  * @returns Record of currency code → rate (USD = 1.0 always)
  */
 export async function fetchExchangeRates(): Promise<Record<string, number>> {
-  let rates: Record<string, number> = { USD: 1 };
+  let rates: Record<string, number> | undefined;
 
-  try {
-    const res = await fetch(FRANKFURTER_URL);
-    if (!res.ok) {
-      throw new Error(`Frankfurter API returned ${res.status}`);
+  for (const url of RATE_URLS) {
+    try {
+      rates = await fetchRatesFrom(url);
+      break;
+    } catch (err) {
+      console.warn(`[currency] ${new URL(url).host} failed: ${err}`);
     }
-    const data = (await res.json()) as { rates: Record<string, number> };
-    rates = { USD: 1, ...data.rates };
-  } catch (err) {
-    console.warn(`[currency] Failed to fetch exchange rates: ${err}. Using fallback rates.`);
+  }
+
+  if (!rates) {
+    console.warn("[currency] No exchange rate source answered. Using fallback rates.");
     rates = getFallbackRates();
   }
 
